@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Autumn-27/artex/locale"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -231,6 +233,21 @@ func proxyEnv(proxyAddr, caCert string) []string {
 	return env
 }
 
+// taskProxyAddr tags the recording proxy with the task id so captured traffic is
+// attributable per task. A non-empty CA is the "capture on" signal; the plain
+// egress proxy used when capture is off is returned unchanged.
+func taskProxyAddr(proxyAddr, caCert string, taskID int64) string {
+	if proxyAddr == "" || caCert == "" || taskID <= 0 {
+		return proxyAddr
+	}
+	u, err := url.Parse(proxyAddr)
+	if err != nil || u.Host == "" {
+		return proxyAddr
+	}
+	u.User = url.UserPassword(traffic.TaskUserPrefix+strconv.FormatInt(taskID, 10), "x")
+	return u.String()
+}
+
 // workerDefaultTmpl is the built-in editable body (section [A]) of the worker system
 // prompt, seeded into agent_prompts. Traffic guidance and intermediate-artifact rules
 // are NOT here — they are code-owned and appended by workerSystem after rendering
@@ -440,7 +457,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// WebFetch uses the capture proxy just like curl. Load its CA so MITM re-signed
 		// HTTPS certificates validate normally, rather than disabling verification; empty proxy means direct.
 		EnableWebFetch: true,
-		WebFetchProxy:  w.proxyAddr,
+		WebFetchProxy:  taskProxyAddr(w.proxyAddr, w.proxyCACert, taskID),
 		WebFetchCACert: w.proxyCACert,
 		// Optional web search: ddgs needs no key, brave-free needs BraveKey, tavily needs TavilyKey.
 		// WebSearchProxy is independent of the capture MITM proxy; empty means direct.
@@ -453,7 +470,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash HTTP inherits the capture proxy and CA, requiring neither -x nor -k.
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		BashEnv:    proxyEnv(taskProxyAddr(w.proxyAddr, w.proxyCACert, taskID), w.proxyCACert),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// Wall-clock budget; zero is unlimited. A task deadline clamps it to the smaller
