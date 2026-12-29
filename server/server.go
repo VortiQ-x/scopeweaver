@@ -3242,6 +3242,7 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 		RespMax: int64(atoiDefault(q.Get("resp_max"), -1)),
 		Sort:    q.Get("sort"),
 		Order:   q.Get("order"),
+		Task:    int64(atoiDefault(q.Get("task"), 0)),
 	}, page, size)
 	count, _ := tr.Count() // global total, for the stat card
 	writeJSON(w, 200, map[string]any{
