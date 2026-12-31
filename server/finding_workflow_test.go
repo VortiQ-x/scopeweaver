@@ -275,7 +275,8 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	}
 	seedServerEvidenceFlow(t, s, "reporter-proof", []byte("local proof payload"))
 	seedServerEvidenceFlow(t, s, "reporter-baseline", []byte("local normal response"))
-	tools, def, cleanup := agent.AugmentTools(ctx, "reporter", nil)
+	// The reporter runs as a console chat (agent.Chat sets SessionID), which may read every task's captures.
+	tools, def, cleanup := agent.AugmentTools(agent.WithRunInfo(ctx, agent.RunInfo{SessionID: "reporter-test"}), "reporter", nil)
 	defer cleanup()
 	if !strings.Contains(def.FindingGuidance, "Automatic traffic association before reporting") || !strings.Contains(def.FindingGuidance, "After binding, call") {
 		t.Fatal("reporter did not receive binding workflow")
