@@ -768,12 +768,13 @@ func encodeJSON(v any) json.RawMessage {
 // HostTools are runtime host-provided tools added to EVERY agent's base list (via
 // ToolAugment); the tools table then filters them per-agent binding. Currently the
 // traffic tools, gated by the global capture switch: empty when capture is off, so
-// no agent gets traffic_search/traffic_get regardless of binding.
-func (m *Manager) HostTools(langs ...locale.Lang) []actool.CoreTool {
+// no agent gets traffic_search/traffic_get regardless of binding. They are scoped
+// to taskID, so a run only ever reads the traffic its own task sent.
+func (m *Manager) HostTools(taskID int64, langs ...locale.Lang) []actool.CoreTool {
 	if m.traffic == nil || !m.TrafficEnabled() {
 		return nil
 	}
-	return m.traffic.Tools(langs...)
+	return m.traffic.TaskTools(taskID, langs...)
 }
 
 func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }

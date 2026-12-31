@@ -1925,7 +1925,26 @@ func (t *Traffic) legacyBlobRefs(refs map[string]struct{}) error {
 // query returns one page of exchange metadata filtered by host and/or a url
 // substring. Default page size is intentionally small (3) to keep tool results
 // lightweight and capped at 10; page is 0-based (page*limit offset).
-func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([]ExchangeMeta, error) {
+// exchangeOfTask reports whether exchange id was sent by taskID.
+func (t *Traffic) exchangeOfTask(id string, taskID int64) bool {
+	if taskID == AllTasks {
+		return true
+	}
+	var n int
+	return t.db.QueryRow(`SELECT count(*) FROM exchanges WHERE id=? AND task_id=?`, id, taskID).Scan(&n) == nil && n > 0
+}
+
+// blobOfTask reports whether any of taskID's exchanges references blob hash. Blobs
+// are content-addressed, so a body two tasks both sent is readable by either.
+func (t *Traffic) blobOfTask(hash string, taskID int64) bool {
+	if taskID == AllTasks {
+		return true
+	}
+	var n int
+	return t.db.QueryRow(`SELECT count(*) FROM blob_refs r JOIN exchanges e ON e.id=r.exchange_id WHERE r.hash=? AND e.task_id=?`, hash, taskID).Scan(&n) == nil && n > 0
+}
+
+func (t *Traffic) query(taskID int64, host, contains, bodyContains string, page, limit int) ([]ExchangeMeta, error) {
 	if limit <= 0 {
 		limit = 3
 	}
@@ -1937,6 +1956,10 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	}
 	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,task_id FROM exchanges WHERE 1=1`
 	args := []any{}
+	if taskID != AllTasks {
+		q += ` AND task_id=?`
+		args = append(args, taskID)
+	}
 	if host != "" {
 		hostName, port, err := normalizeSearchHost(host)
 		if err != nil {
@@ -2026,9 +2049,21 @@ func normalizeSearchHost(raw string) (host, port string, err error) {
 	return strings.ToLower(host), port, nil
 }
 
-// Tools exposes traffic lookup to work agents so they query already-captured
-// traffic instead of re-curling the same resource (token + dedup win).
-func (t *Traffic) Tools(langs ...locale.Lang) []actool.CoreTool {
+// AllTasks is the TaskTools scope for operator console sessions, which already see
+// every capture through the traffic UI and API. Never use it for task runs.
+const AllTasks int64 = -1
+
+// Tools returns the traffic tools with no task bound; every call refuses. Used for
+// tool metadata only — agents get TaskTools for their own run.
+func (t *Traffic) Tools(langs ...locale.Lang) []actool.CoreTool { return t.TaskTools(0, langs...) }
+
+// TaskTools exposes captured traffic to agents, so they query it instead of
+// re-curling the same resource (token + dedup win). A task run sees only its own
+// exchanges: captures keep credentials, so a shared view would hand one scan
+// another scan's (or another customer's) logins. taskID 0 refuses every call.
+func (t *Traffic) TaskTools(taskID int64, langs ...locale.Lang) []actool.CoreTool {
+	noTask := locale.Text(locale.First(langs), "Captured traffic is only available inside a task.")
+	notFound := locale.Text(locale.First(langs), "No matching traffic.")
 	allow := func(context.Context, json.RawMessage, permission.Context) permission.Decision {
 		return permission.Allowed()
 	}
@@ -2058,10 +2093,13 @@ func (t *Traffic) Tools(langs ...locale.Lang) []actool.CoreTool {
 				Page           int
 			}
 			_ = json.Unmarshal(in, &a)
+			if taskID == 0 {
+				return actool.Errorf(noTask), nil
+			}
 			if strings.TrimSpace(a.Host) == "" {
 				return actool.Errorf(locale.Text(locale.First(langs), "host is required: specify a hostname, host:port, or full URL to avoid scanning the whole capture store.")), nil
 			}
-			rows, err := t.query(a.Host, a.Contains, a.BodyContains, a.Page, a.Limit)
+			rows, err := t.query(taskID, a.Host, a.Contains, a.BodyContains, a.Page, a.Limit)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -2098,6 +2136,12 @@ func (t *Traffic) Tools(langs ...locale.Lang) []actool.CoreTool {
 		Run: func(_ context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a struct{ ID string }
 			_ = json.Unmarshal(in, &a)
+			if taskID == 0 {
+				return actool.Errorf(noTask), nil
+			}
+			if !t.exchangeOfTask(a.ID, taskID) {
+				return actool.Errorf(notFound), nil
+			}
 			req, resp, err := t.Get(a.ID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -2127,6 +2171,12 @@ func (t *Traffic) Tools(langs ...locale.Lang) []actool.CoreTool {
 				Length int64
 			}
 			_ = json.Unmarshal(in, &a)
+			if taskID == 0 {
+				return actool.Errorf(noTask), nil
+			}
+			if !t.blobOfTask(a.Hash, taskID) {
+				return actool.Errorf(notFound), nil
+			}
 			if a.Length <= 0 || a.Length > maxBlobRead {
 				a.Length = maxBlobRead
 			}

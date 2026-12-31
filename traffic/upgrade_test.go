@@ -93,7 +93,7 @@ VALUES(?,'GET /x','','HTTP 200','老数据正文')`, row[0]); err != nil {
 	}
 	// 3. Historical full-text indexes remain searchable.
 	if tr.fts {
-		rows, err := tr.query("old.example.com", "", "secret-token", 0, 10)
+		rows, err := tr.query(0, "old.example.com", "", "secret-token", 0, 10)
 		if err != nil {
 			t.Fatalf("Historical full-text search failed: %v", err)
 		}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -33,6 +34,19 @@ func jsonResult(v any) (actool.Result, error) {
 // reusing identical logic. Control tools such as spawn/pause call Manager/Engine directly.
 // Like traffic tools, these are seeded into tools and visible only to agents explicitly bound to them.
 
+// trafficScope picks which captures a run may read: a task run only its own task's,
+// an operator console session all of them (as the traffic UI does), anything else none.
+func trafficScope(ri agent.RunInfo) int64 {
+	switch {
+	case ri.TaskID > 0:
+		return ri.TaskID
+	case ri.SessionID != "":
+		return traffic.AllTasks
+	default:
+		return 0
+	}
+}
+
 // hostTools is the runtime host-tool provider fed to ToolAugment: traffic tools
 // (gated by capture) + cross-task orchestration tools + user-defined custom tools.
 // The second return is the names of custom tools flagged `deferred` (schema
@@ -41,7 +55,7 @@ func jsonResult(v any) (actool.Result, error) {
 //
 //nolint:unused // used as the hostTools provider in wireAgentAugment
 func (s *Server) hostTools(ctx context.Context) ([]actool.CoreTool, map[string][]string) {
-	tools := append(s.m.HostTools(locale.FromContext(ctx)), s.orchestrationTools(locale.FromContext(ctx))...)
+	tools := append(s.m.HostTools(trafficScope(agent.RunInfoFrom(ctx)), locale.FromContext(ctx)), s.orchestrationTools(locale.FromContext(ctx))...)
 	tools = append(tools, s.findingRetestTools(locale.FromContext(ctx))...)
 	tools = append(tools, s.platformTools(locale.FromContext(ctx))...) // Platform tools for Auto to create/edit skills, tools, and MCP servers.
 	custom, err := s.customToolsForLanguage(locale.FromContext(ctx))
